@@ -1,0 +1,98 @@
+# Twelve Bugs of Christmas: the checks every fork of the Santa portal runs on push.
+#
+# This is a reusable workflow. Forks call it from .github/workflows/checks.yml, but it lives
+# here, in a repo they can't edit. When it reports results, GitHub's OIDC token proves to
+# twelvebugs.dev that this exact workflow produced them (spec/challenge.md, "Checks").
+name: Twelve Bugs checks
+
+on:
+  workflow_call:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out your fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the portal's requirements
+        run: pip install -r requirements.txt
+
+      - name: Run every day's tests
+        # Failing tests are expected (that's the challenge), so they don't fail this step.
+        run: python -m pytest day_* -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/report.xml" || true
+
+      - name: Report to twelvebugs.dev
+        env:
+          API_URL: https://twelvebugs.dev/api/v1/checks
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        shell: python
+        run: |
+          import json, os, re, subprocess, urllib.request, xml.etree.ElementTree as ET
+
+          # Each day's tests are named by part: day_01/tests/test_part_1_greeting.py and so on.
+          # A part passes only if every one of its tests does.
+          results = {}
+          report = os.path.join(os.environ["RUNNER_TEMP"], "report.xml")
+          if os.path.exists(report):
+              for case in ET.parse(report).iter("testcase"):
+                  where = f'{case.get("classname", "")} {case.get("name", "")}'
+                  day, part = re.search(r"day_(\d+)", where), re.search(r"test_part_(\d+)", where)
+                  if not (day and part):
+                      continue
+                  failed = case.find("failure") is not None or case.find("error") is not None
+                  parts = results.setdefault(str(int(day.group(1))), {})
+                  parts[part.group(1)] = parts.get(part.group(1), True) and not failed
+
+          # When each commit in this push was made, and how big the push was (for stats).
+          with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+              event = json.load(f)
+          commit_times = [c["timestamp"] for c in event.get("commits", []) if c.get("timestamp")]
+          lines = 0
+          before, after = os.environ["BEFORE"], os.environ["AFTER"]
+          if before and set(before) != {"0"}:
+              stat = subprocess.run(["git", "diff", "--shortstat", before, after], capture_output=True, text=True).stdout
+              lines = sum(int(n) for n in re.findall(r"(\d+) (?:insertion|deletion)", stat))
+
+          # GitHub's signed token, saying this workflow ran in this repository.
+          request = urllib.request.Request(
+              os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=twelvebugs",
+              headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
+          )
+          token = json.load(urllib.request.urlopen(request))["value"]
+
+          body = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "commit_sha": after,
+              "results": results,
+              "commit_times": commit_times,
+              "lines_changed": lines,
+          }
+          print("Results by bug and part:", json.dumps(results, indent=2))
+          post = urllib.request.Request(
+              os.environ["API_URL"],
+              data=json.dumps(body).encode(),
+              headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              urllib.request.urlopen(post)
+              print("Sent to twelvebugs.dev. Your progress will update in a moment.")
+          except urllib.error.HTTPError as error:
+              detail = error.read().decode()
+              if "not_linked" in detail:
+                  print("twelvebugs.dev doesn't know this GitHub account yet: connect GitHub on your account page.")
+              else:
+                  print(f"twelvebugs.dev didn't accept the results ({error.code}): {detail}")
+              raise SystemExit(1)

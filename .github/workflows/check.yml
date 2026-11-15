@@ -34,7 +34,9 @@ jobs:
 
       - name: Run every day's tests
         # Failing tests are expected (that's the challenge), so they don't fail this step.
-        run: python -m pytest day_* -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/report.xml" || true
+        # --continue-on-collection-errors: a day whose code won't load (day 2 plants
+        # SyntaxErrors) fails its own parts without stopping every other day's tests.
+        run: python -m pytest day_* -q -p no:cacheprovider --continue-on-collection-errors --junitxml="$RUNNER_TEMP/report.xml" || true
 
       - name: Run Santa's extra checks
         env:
@@ -65,7 +67,7 @@ jobs:
           try:
               subprocess.run(
                   ["python", "-m", "pytest", str(hidden), "-c", str(hidden / "pytest.ini"), "--rootdir", str(hidden),
-                   "-q", "--tb=no", "--junitxml", str(temp / "extra-report.xml")],
+                   "-q", "--tb=no", "--continue-on-collection-errors", "--junitxml", str(temp / "extra-report.xml")],
                   env={**os.environ, "PYTHONPATH": os.getcwd()},
                   # Quiet on purpose: nothing about the hidden tests goes in this (public) log.
                   stdout=subprocess.DEVNULL,

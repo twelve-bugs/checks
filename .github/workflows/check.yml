@@ -2,7 +2,7 @@
 #
 # This is a reusable workflow. Forks call it from .github/workflows/checks.yml, but it lives
 # here, in a repo they can't edit. When it reports results, GitHub's OIDC token proves to
-# twelvebugs.dev that this exact workflow produced them (spec/challenge.md, "Checks").
+# twelvebugs.dev that this exact workflow produced them.
 #
 # Two runs: your own tests (full output, to learn from), then Santa's extra checks, the
 # hidden tests twelvebugs.dev sends only to this workflow. Those decide what turns gold, and
